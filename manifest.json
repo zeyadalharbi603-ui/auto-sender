@@ -1,0 +1,9 @@
+{
+  "id": "auto.sender",
+  "name": "Auto Sender",
+  "description": "Sends a saved list of messages on command. Commands: !as start | stop | list | set a | b | c | interval 3000",
+  "authors": [{ "name": "ALPHA", "id": "0" }],
+  "main": "index.js",
+  "hash": "",
+  "vendetta": { "icon": "ic_message_24px" }
+}
