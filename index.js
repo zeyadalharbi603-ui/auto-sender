@@ -1,10 +1,5 @@
-// Auto Sender — Revenge/Bunny plugin. Plain JS, no build step.
-// Commands (sent as normal messages, intercepted before they post):
-//   !as set msg1 | msg2 | msg3
-//   !as interval 3000
-//   !as start
-//   !as stop
-//   !as list
+// Auto Sender — Revenge/Bunny plugin. Plain JS. No build step.
+// Commands: !as set msg1 | msg2 | msg3   /   !as start   /   !as stop   /   !as list   /   !as interval 3000
 
 (function () {
   const PREFIX = "!as";
@@ -19,11 +14,23 @@
   let cursor = 0;
   let unpatch = null;
 
-  // Locate Discord internals via Metro module finder.
-  function findModule(props) {
-    const mods = window.__vendetta_metro?.findByProps?.(props)
-      || window.bunny?.metro?.findByProps?.(props);
-    return mods;
+  // Locate Discord's Metro module finder across Revenge/Bunny variants.
+  function getFinder() {
+    if (typeof window.findByProps === "function") return window.findByProps;
+    if (typeof window.metro?.findByProps === "function") return window.metro.findByProps;
+    if (typeof window.bunny?.metro?.findByProps === "function") return window.bunny.metro.findByProps;
+    if (typeof window.__vendetta_metro?.findByProps === "function") return window.__vendetta_metro.findByProps;
+    return null;
+  }
+
+  function findModule(...props) {
+    const finder = getFinder();
+    if (!finder) {
+      console.warn("[auto-sender] Metro finder not found. Are you inside Revenge/Bunny?");
+      return null;
+    }
+    // findByProps takes separate string arguments, not an array.
+    return finder(...props);
   }
 
   function loadSettings() {
@@ -52,12 +59,19 @@
     if (!s.queue.length) return;
     const content = s.queue[cursor % s.queue.length];
     cursor += 1;
-    const actions = findModule(["sendMessage", "receiveMessage"]);
-    if (!actions) return;
+
+    const actions = findModule("sendMessage", "editMessage");
+    if (!actions || typeof actions.sendMessage !== "function") {
+      console.warn("[auto-sender] sendMessage function not found.");
+      return;
+    }
+
     try {
+      // Discord signature: sendMessage(channelId, message, promise, options)
       actions.sendMessage(channelId, { content }, undefined, {});
+      console.log("[auto-sender] sent:", content);
     } catch (e) {
-      console.error("[auto-sender] send failed", e);
+      console.error("[auto-sender] send failed:", e);
     }
   }
 
@@ -84,6 +98,7 @@
     if (typeof content !== "string" || !content.startsWith(PREFIX)) return false;
     const body = content.slice(PREFIX.length).trim();
     const [verb, ...rest] = body.split(/\s+/);
+
     switch ((verb || "").toLowerCase()) {
       case "start": start(channelId); return true;
       case "stop": stop(); return true;
@@ -95,38 +110,43 @@
       case "set": {
         const msgs = rest.join(" ").split("|").map(x => x.trim()).filter(Boolean);
         if (msgs.length) { saveSettings({ queue: msgs }); cursor = 0; }
+        console.log("[auto-sender] queue set to", msgs.length, "messages");
         return true;
       }
       case "interval": {
         const ms = Number(rest[0]);
-        if (Number.isFinite(ms) && ms >= 1000) saveSettings({ intervalMs: ms });
+        if (Number.isFinite(ms) && ms >= 1000) { saveSettings({ intervalMs: ms }); console.log("[auto-sender] interval set to", ms); }
         return true;
       }
       default: return true;
     }
   }
 
+  // Direct monkey-patch: wrap MessageActions.sendMessage.
   function patch() {
-    const actions = findModule(["sendMessage", "receiveMessage"]);
-    if (!actions) { console.warn("[auto-sender] MessageActions not found"); return; }
+    const actions = findModule("sendMessage", "editMessage");
+    if (!actions || typeof actions.sendMessage !== "function") {
+      console.warn("[auto-sender] cannot patch: MessageActions.sendMessage not found.");
+      return;
+    }
 
-    const original = actions.sendMessage;
+    const original = actions.sendMessage.bind(actions);
     actions.sendMessage = function (channelId, message, ...args) {
       const content = message && message.content;
       if (handle(content, channelId)) {
-        // Command matched — swallow it, don't post to the channel.
+        // Command matched — swallow it, don't post.
         return Promise.resolve();
       }
-      return original.call(this, channelId, message, ...args);
+      return original(channelId, message, ...args);
     };
+
     unpatch = () => { actions.sendMessage = original; };
-    console.log("[auto-sender] patched MessageActions.sendMessage");
+    console.log("[auto-sender] patched MessageActions.sendMessage successfully.");
   }
 
-  // Revenge/Bunny plugin entrypoint.
   window.__auto_sender_plugin__ = {
     onLoad() {
-      console.log("[auto-sender] loaded. use !as start | stop | list | set | interval");
+      console.log("[auto-sender] loaded. commands: !as start | stop | list | set | interval");
       patch();
     },
     onUnload() {
